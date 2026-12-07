@@ -13,7 +13,7 @@
 | **后台空转定时器** | `periodicFlush` 每 1 秒唤醒 CPU | **0 秒级轮询（按需惰性按小时滑动 + 会话按需清理）** | 息屏 Doze 深度休眠零干扰 |
 | **DoH 上游连接复用** | 异常响应直接关闭 Body 易触发流重置 | **`io.LimitReader` 排空残余响应体后再关闭** | 提升 HTTP/2 & TLS 连接池复用率，减少握手耗电 |
 | **前端静态资源包** | 内嵌 SolidJS `client_v2`（约 `6 MB`） | **轻量内存引导页（由原生 Flutter Manager 接管）** | 零冗余静态资产驻留 |
-| **NFQUEUE SNI 首包阻断** | 默认队列 `7` | **原生内置 NFQUEUE `0` + TLS `ClientHello` 分片重组阻断** | 精准掐灭 HTTPDNS / 硬编码 IP 直连广告 |
+| **NFQUEUE SNI / HTTP 首包阻断** | 默认队列 `7` | **原生内置 NFQUEUE `0` + TLS `ClientHello` / HTTP `Host` 分片重组阻断 + DNS `strip_ech` 剥离** | 精准掐灭 HTTPDNS / 硬编码 IP 直连广告，防 ECH 绕过 |
 | **时区与根证书适配** | 嵌入 `408 KB` `time/tzdata`、缺失 Conscrypt 路径 | **直读 Android Bionic `/apex/com.android.tzdata` 与 Conscrypt CA** | 原生兼容 Android 9 ~ 16+ |
 | **指令集与链接参数** | 默认 ARMv8.0 | **`GOARM64=v8.0` 全芯片兼容（内置运行时 `hwcap` LSE 动态加速）+ 纯静态链接** | `100%` 兼容 ARMv8.0 ~ ARMv9 全系 64 位设备，新芯片自动启用 LSE 硬件原子指令 |
 

@@ -12,8 +12,14 @@ import (
 // Params is the configuration of the SNI filter read from the configuration
 // file.
 type Params struct {
-	// Ports is the list of TCP ports to inspect.  It must not be empty.
+	// Ports is the list of TCP ports to inspect for TLS SNI.  It must not be
+	// empty.
 	Ports []uint16 `yaml:"ports"`
+
+	// HTTPPorts is the list of plaintext HTTP TCP ports to inspect by Host
+	// header.  It may be empty, in which case HTTP Host headers are not
+	// inspected.
+	HTTPPorts []uint16 `yaml:"http_ports"`
 
 	// QueueNum is the number of the NFQUEUE queue used to receive the packets.
 	QueueNum uint16 `yaml:"queue_num"`
@@ -33,6 +39,12 @@ func (p *Params) Validate() (err error) {
 	for _, port := range p.Ports {
 		if port == 0 {
 			return fmt.Errorf("ports: invalid port %d", port)
+		}
+	}
+
+	for _, port := range p.HTTPPorts {
+		if port == 0 {
+			return fmt.Errorf("http_ports: invalid port %d", port)
 		}
 	}
 

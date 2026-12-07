@@ -87,6 +87,8 @@ dns:
   bogus_nxdomain: []
   aaaa_disabled: false
   enable_dnssec: true
+  # 出站剥离 HTTPS 记录里的 ech 参数（SvcParamKey=5），避免客户端使用 ECH 隐藏 SNI 绕过过滤。
+  strip_ech: true
   edns_client_subnet:
     custom_ip: ""
     enabled: false
@@ -208,12 +210,16 @@ filtering:
 #
 # 键的顺序与程序写回配置时一致。
 sni_filter:
-  # 要检查的 TCP 端口。
+  # 要检查 TLS SNI 的 TCP 端口。
   ports:
     - 443
     - 8443
-  # NFQUEUE 队列号，别用 0（最容易和别的工具撞车）。
-  queue_num: 7
+  # 要检查明文 HTTP Host 头的 TCP 端口，留空则关闭明文 HTTP 检查。
+  http_ports:
+    - 80
+    - 8080
+  # NFQUEUE 队列号。
+  queue_num: 0
   # HTTP/3 走 UDP 443，SNI 是加密的，拦不住。打开这一项会 REJECT 掉 UDP 443，
   # 逼客户端回退到 TCP，代价是没有 HTTP/3。
   drop_quic: false

@@ -141,6 +141,12 @@ type Config struct {
 	// upstream requests.
 	EnableDNSSEC bool `yaml:"enable_dnssec"`
 
+	// StripECH defines whether the ech service parameter should be removed
+	// from the HTTPS records of the upstream responses.  A client that sees it
+	// uses encrypted client hello, which hides the server name from the SNI
+	// filter.
+	StripECH bool `yaml:"strip_ech"`
+
 	// EDNSClientSubnet is the settings list for EDNS Client Subnet.
 	EDNSClientSubnet *EDNSClientSubnet `yaml:"edns_client_subnet"`
 

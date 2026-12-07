@@ -28,3 +28,27 @@ drop_quic: false
 	require.Equal(t, []uint16{443}, p.Ports)
 	require.False(t, p.DropQUIC)
 }
+
+func TestLegacyHTTPPortsDefaults(t *testing.T) {
+	t.Run("omitted_keeps_default", func(t *testing.T) {
+		const data = "queue_num: 0\nports:\n  - 443\n  - 8443\n"
+		p := Params{
+			QueueNum:  0,
+			Ports:     []uint16{443, 8443},
+			HTTPPorts: []uint16{80, 8080},
+		}
+		require.NoError(t, yaml.Unmarshal([]byte(data), &p))
+		require.Equal(t, []uint16{80, 8080}, p.HTTPPorts)
+	})
+
+	t.Run("explicit_empty_disables_http", func(t *testing.T) {
+		const data = "queue_num: 0\nports:\n  - 443\nhttp_ports: []\n"
+		p := Params{
+			QueueNum:  0,
+			Ports:     []uint16{443, 8443},
+			HTTPPorts: []uint16{80, 8080},
+		}
+		require.NoError(t, yaml.Unmarshal([]byte(data), &p))
+		require.Empty(t, p.HTTPPorts)
+	})
+}

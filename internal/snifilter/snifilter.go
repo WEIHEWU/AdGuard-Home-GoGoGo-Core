@@ -177,9 +177,10 @@ type Filter struct {
 	// because of the exhausted budgets.  It's protected by mu.
 	overflowCount uint64
 
-	ports    []uint16
-	queueNum uint16
-	dropQUIC bool
+	ports     []uint16
+	httpPorts []uint16
+	queueNum  uint16
+	dropQUIC  bool
 
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
@@ -252,13 +253,14 @@ func New(c *Config) (f *Filter, err error) {
 	}
 
 	f = &Filter{
-		logger:   c.Logger,
-		filter:   c.Filter,
-		flows:    map[flowKey]*flow{},
-		queryLog: c.QueryLog,
-		ports:    slices.Clone(c.Ports),
-		queueNum: c.QueueNum,
-		dropQUIC: c.DropQUIC,
+		logger:    c.Logger,
+		filter:    c.Filter,
+		flows:     map[flowKey]*flow{},
+		queryLog:  c.QueryLog,
+		ports:     slices.Clone(c.Ports),
+		httpPorts: slices.Clone(c.HTTPPorts),
+		queueNum:  c.QueueNum,
+		dropQUIC:  c.DropQUIC,
 	}
 	f.pktPool.New = func() (v any) { return &packet{} }
 
@@ -323,6 +325,7 @@ func (f *Filter) Start(ctx context.Context) (err error) {
 		ctx,
 		"sni filter started",
 		"ports", f.ports,
+		"http_ports", f.httpPorts,
 		"queue_num", f.queueNum,
 		"drop_quic", f.dropQUIC,
 	)
@@ -406,10 +409,6 @@ type inspection struct {
 	// meaningful when verdict is [verdictReset].
 	toClient rstSegment
 
-	// toServer is the reset segment that the server must receive.  It's only
-	// meaningful when verdict is [verdictReset].
-	toServer rstSegment
-
 	// verdict is the action to take for the packet.
 	verdict verdict
 }
@@ -486,7 +485,7 @@ func (f *Filter) inspect(p *packet) (res inspection) {
 	handshake := slices.Clone(fl.handshake)
 	f.mu.Unlock()
 
-	name, err := sniffSNI(handshake)
+	name, err := f.sniffName(p, handshake)
 	switch {
 	case err == nil && name != "":
 		f.counters.sni.Add(1)
@@ -505,7 +504,7 @@ func (f *Filter) inspect(p *packet) (res inspection) {
 
 		if actualBlock {
 			res.verdict = verdictReset
-			res.toClient, res.toServer = resetSegments(p)
+			res.toClient = resetSegment(p)
 		}
 	case err == nil:
 		f.decide(key, false)
@@ -979,11 +978,13 @@ func (f *Filter) checkHost(host string) (res *filtering.Result) {
 	return &resVal
 }
 
-// resetSegments returns the reset segments that must be sent to the endpoints
-// of the blocked connection.
-func resetSegments(p *packet) (toClient, toServer rstSegment) {
-	// The endpoints accept the reset only if its sequence number is the one
-	// they expect to get from the other side.
+// resetSegment returns the reset segment that must be sent to the client of the
+// blocked connection.  The inspection only ever sees the device's own outbound
+// ClientHello or HTTP request, so closing the client side makes the application
+// fail fast without injecting unsolicited resets towards the peer.
+func resetSegment(p *packet) rstSegment {
+	// The client accepts the reset only if its sequence number is the one the
+	// client expects to get from the other side.
 	ack := p.seq + uint32(len(p.payload))
 	if p.flags&tcpFlagSYN != 0 {
 		ack++
@@ -992,21 +993,12 @@ func resetSegments(p *packet) (toClient, toServer rstSegment) {
 		ack++
 	}
 
-	toClient = rstSegment{
+	return rstSegment{
 		src: p.dst,
 		dst: p.src,
 		seq: p.ack,
 		ack: ack,
 	}
-
-	toServer = rstSegment{
-		src: p.src,
-		dst: p.dst,
-		seq: p.seq,
-		ack: p.ack,
-	}
-
-	return toClient, toServer
 }
 
 // flowKeyOf returns the connection that b, a raw IPv4 or IPv6 packet, belongs
@@ -1065,8 +1057,8 @@ func (f *Filter) flowKeyOf(b []byte) (k flowKey, ok bool) {
 // cannot carry a server name are released without parsing.
 func (f *Filter) needsInspect(b []byte) (ok bool) {
 	// The fast path first: a new connection is only worth a look if it begins
-	// a TLS ClientHello.
-	if f.isTLSHandshake(b) {
+	// a TLS ClientHello or a plaintext HTTP request on an inspected port.
+	if f.isTLSHandshake(b) || f.isHTTPRequest(b) {
 		return true
 	}
 
@@ -1110,7 +1102,7 @@ func (f *Filter) isTLSHandshake(b []byte) (ok bool) {
 	}
 	tcp := b[ipHdrLen:]
 
-	if !f.isInspectedPort(binary.BigEndian.Uint16(tcp[2:4])) {
+	if !slices.Contains(f.ports, binary.BigEndian.Uint16(tcp[2:4])) {
 		return false
 	}
 
@@ -1128,10 +1120,59 @@ func (f *Filter) isTLSHandshake(b []byte) (ok bool) {
 		payload[5] == tlsHandshakeClientHello
 }
 
+// sniffName returns the host name carried by the beginning of a connection.
+// It dispatches on the destination port: plaintext HTTP ports are sniffed by
+// their Host header, everything else is treated as TLS.
+func (f *Filter) sniffName(p *packet, data []byte) (name string, err error) {
+	if f.isHTTPPort(p.dst.Port()) {
+		return sniffHost(data)
+	}
+
+	return sniffSNI(data)
+}
+
+// isHTTPRequest checks whether b, a raw IPv4 or IPv6 packet, may carry the
+// beginning of a plaintext HTTP request sent to one of the inspected HTTP ports.
+func (f *Filter) isHTTPRequest(b []byte) (ok bool) {
+	if len(f.httpPorts) == 0 {
+		return false
+	}
+
+	proto, ipHdrLen, hdrOK := upperLayer(b)
+	if !hdrOK || proto != ipProtoTCP {
+		return false
+	}
+
+	if b[0]>>4 == 4 && binary.BigEndian.Uint16(b[6:8])&0x1fff != 0 {
+		return false
+	}
+
+	if len(b) < ipHdrLen+tcpHeaderLen {
+		return false
+	}
+
+	tcp := b[ipHdrLen:]
+	if !f.isHTTPPort(binary.BigEndian.Uint16(tcp[2:4])) {
+		return false
+	}
+
+	tcpHdrLen := int(tcp[12]>>4) * 4
+	if tcpHdrLen < tcpHeaderLen || len(tcp) < tcpHdrLen {
+		return false
+	}
+
+	return isHTTPRequestPayload(tcp[tcpHdrLen:])
+}
+
 // isInspectedPort returns true if port is one of the ports the filter looks
 // at.
 func (f *Filter) isInspectedPort(port uint16) (ok bool) {
-	return slices.Contains(f.ports, port)
+	return slices.Contains(f.ports, port) || slices.Contains(f.httpPorts, port)
+}
+
+// isHTTPPort returns true if port carries plaintext HTTP.
+func (f *Filter) isHTTPPort(port uint16) (ok bool) {
+	return slices.Contains(f.httpPorts, port)
 }
 
 // parsePacket parses a raw IPv4 or IPv6 packet and returns its TCP part.  b

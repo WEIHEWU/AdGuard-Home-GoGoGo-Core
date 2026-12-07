@@ -438,6 +438,7 @@ var config = &configuration{
 			CacheOptimisticAnswerTTL: timeutil.Duration(30 * time.Second),
 			CacheOptimisticMaxAge:    timeutil.Duration(12 * time.Hour),
 			EnableDNSSEC:             true,
+			StripECH:                 true,
 
 			EDNSClientSubnet: &dnsforward.EDNSClientSubnet{
 				CustomIP:  netip.Addr{},
@@ -524,8 +525,9 @@ var config = &configuration{
 		},
 	},
 	SNIFilter: snifilter.Params{
-		QueueNum: defaultSNIQueueNum,
-		Ports:    []uint16{443, 8443},
+		QueueNum:  defaultSNIQueueNum,
+		Ports:     []uint16{443, 8443},
+		HTTPPorts: []uint16{80, 8080},
 
 		// DropQUIC is descriptive only, see the warning in
 		// [validateConfig].

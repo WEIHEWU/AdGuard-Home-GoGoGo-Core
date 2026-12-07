@@ -507,9 +507,9 @@ func TestFilter_logConnection(t *testing.T) {
 	})
 }
 
-// TestResetSegments tests the calculation of the reset segments of a blocked
+// TestResetSegment tests the calculation of the reset segment of a blocked
 // connection.
-func TestResetSegments(t *testing.T) {
+func TestResetSegment(t *testing.T) {
 	t.Parallel()
 
 	src := netip.MustParseAddrPort("10.0.0.1:12345")
@@ -524,15 +524,62 @@ func TestResetSegments(t *testing.T) {
 		payload: []byte("hello"),
 	}
 
-	toClient, toServer := resetSegments(p)
-
 	// The client gets the segment that looks like it comes from the server
 	// and expects the next byte the client is going to send.
-	assert.Equal(t, rstSegment{src: dst, dst: src, seq: 2000, ack: 1005}, toClient)
+	assert.Equal(t, rstSegment{src: dst, dst: src, seq: 2000, ack: 1005}, resetSegment(p))
+}
 
-	// The server gets the segment that looks like it comes from the client
-	// and expects the next byte the server is going to send.
-	assert.Equal(t, rstSegment{src: src, dst: dst, seq: 1000, ack: 2000}, toServer)
+func TestFilter_HTTP(t *testing.T) {
+	t.Parallel()
+
+	ql := &testQueryLog{}
+	f := newTestFilter(t, ql)
+	f.ports = []uint16{443, 8443}
+	f.httpPorts = []uint16{80, 8080}
+
+	src := netip.MustParseAddrPort("10.0.0.1:45678")
+	dst80 := netip.MustParseAddrPort("192.0.2.1:80")
+	dst8080 := netip.MustParseAddrPort("192.0.2.1:8080")
+
+	t.Run("blocked_single_segment", func(t *testing.T) {
+		raw := tcpPacket4(src, dst80, 100, 200, tcpFlagACK, []byte("GET /ad.jpg HTTP/1.1\r\nHost: ads.example.com\r\n\r\n"))
+		require.True(t, f.needsInspect(raw))
+		p, parseErr := parsePacket(raw)
+		require.NoError(t, parseErr)
+		res := f.inspect(p)
+		assert.Equal(t, verdictReset, res.verdict)
+		assert.Equal(t, dst80, res.toClient.src)
+		assert.Equal(t, src, res.toClient.dst)
+		require.NotNil(t, ql.added)
+		assert.Equal(t, "ads.example.com.", ql.added.Question.Question[0].Name)
+	})
+
+	t.Run("blocked_split_segments_8080", func(t *testing.T) {
+		src2 := netip.MustParseAddrPort("10.0.0.1:45679")
+		seg1 := []byte("GET /banner HTTP/1.1\r\nUser-Agent: app\r\nHo")
+		seg2 := []byte("st: ads.example.com:8080\r\n\r\n")
+
+		raw1 := tcpPacket4(src2, dst8080, 1000, 2000, tcpFlagACK, seg1)
+		require.True(t, f.needsInspect(raw1))
+		p1, parseErr := parsePacket(raw1)
+		require.NoError(t, parseErr)
+		assert.Equal(t, verdictAccept, f.inspect(p1).verdict)
+
+		raw2 := tcpPacket4(src2, dst8080, 1000+uint32(len(seg1)), 2000, tcpFlagACK, seg2)
+		require.True(t, f.needsInspect(raw2))
+		p2, parseErr := parsePacket(raw2)
+		require.NoError(t, parseErr)
+		assert.Equal(t, verdictReset, f.inspect(p2).verdict)
+	})
+
+	t.Run("allowed_host", func(t *testing.T) {
+		src3 := netip.MustParseAddrPort("10.0.0.1:45680")
+		raw := tcpPacket4(src3, dst80, 100, 200, tcpFlagACK, []byte("GET / HTTP/1.1\r\nHost: ok.example.org\r\n\r\n"))
+		require.True(t, f.needsInspect(raw))
+		p, parseErr := parsePacket(raw)
+		require.NoError(t, parseErr)
+		assert.Equal(t, verdictAccept, f.inspect(p).verdict)
+	})
 }
 
 // tcpPacket4 returns a raw IPv4 packet with a TCP segment.

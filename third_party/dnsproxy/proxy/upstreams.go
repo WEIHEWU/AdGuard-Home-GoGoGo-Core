@@ -354,7 +354,7 @@ func ValidatePrivateConfig(uc *UpstreamConfig, privateSubnets netutil.SubnetSet)
 
 	var errs []error
 	for _, domain := range slices.Sorted(maps.Keys(uc.DomainReservedUpstreams)) {
-		pref, extErr := netutil.ExtractReversedAddr(domain)
+		pref, extErr := extractReversedAddr(domain)
 		switch {
 		case extErr != nil:
 			// Don't wrap the error since it's informative enough as is.

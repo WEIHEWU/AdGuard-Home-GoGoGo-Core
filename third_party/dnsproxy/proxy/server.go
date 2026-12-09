@@ -123,7 +123,7 @@ func (dctx *DNSContext) isForbiddenARPA(privateNets netutil.SubnetSet, l *slog.L
 		return false
 	}
 
-	requestedPref, err := netutil.ExtractReversedAddr(q.Name)
+	requestedPref, err := extractReversedAddr(q.Name)
 	if err != nil {
 		l.Debug("parsing reversed subnet", slogutil.KeyError, err)
 

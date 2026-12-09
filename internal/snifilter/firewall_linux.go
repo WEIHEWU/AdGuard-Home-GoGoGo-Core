@@ -50,8 +50,9 @@ const (
 	queueSocketBufferSize = 1 << 20
 
 	// queueWriteTimeout is the time the queue waits to hand the packet over
-	// to the kernel.
-	queueWriteTimeout = 20 * time.Millisecond
+	// to the kernel.  A busy queue under burst load or background CPU scheduling
+	// needs more than a few milliseconds to take a verdict.
+	queueWriteTimeout = 100 * time.Millisecond
 )
 
 // eventFDValue is the value written to the eventfds used as wakeup and queue
@@ -225,6 +226,16 @@ func isRecoverableQueueError(err error) (ok bool) {
 	return errors.As(err, &opErr) && (opErr.Timeout() || opErr.Temporary())
 }
 
+// isStaleVerdictError reports whether err indicates a single packet verdict
+// was dropped or expired by the kernel (e.g., flow closed or transient flood),
+// while the netlink socket itself remains healthy.
+func isStaleVerdictError(err error) (ok bool) {
+	return isRecoverableQueueError(err) ||
+		errors.Is(err, unix.ENOENT) ||
+		errors.Is(err, unix.ESRCH) ||
+		errors.Is(err, unix.EINVAL)
+}
+
 // dialQueue opens the netfilter queue and registers the packet handler.  The
 // handler keeps a reference to the queue it belongs to, so a packet is always
 // answered through the socket it arrived on, even when the queue is being
@@ -255,6 +266,9 @@ func (f *Filter) dialQueue(ctx context.Context, stoppedFD int) (nf *nfqueue.Nfqu
 	if nf.Con != nil {
 		_ = nf.Con.SetReadBuffer(queueSocketBufferSize)
 	}
+	// Best-effort: tell the kernel not to generate ENOBUFS error notifications
+	// on burst overflow; older kernels that do not support it simply ignore it.
+	_ = nf.SetOption(netlink.NoENOBUFS, true)
 
 	err = nf.RegisterWithErrorFunc(ctx, func(a nfqueue.Attribute) (ret int) {
 		ret = f.handlePacket(nf, a)
@@ -581,6 +595,18 @@ func (f *Filter) handlePacket(nf verdictSetter, a nfqueue.Attribute) (ret int) {
 
 	if err := nf.SetVerdict(*a.PacketID, verdict); err != nil {
 		f.counters.verdictErrors.Add(1)
+
+		if isStaleVerdictError(err) {
+			f.logger.Debug(
+				"verdict not accepted for stale packet; keeping queue active",
+				"id",
+				*a.PacketID,
+				slogutil.KeyError,
+				err,
+			)
+
+			return 0
+		}
 
 		f.logger.Warn(
 			"setting the verdict; re-registering the queue",

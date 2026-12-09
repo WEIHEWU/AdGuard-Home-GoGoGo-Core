@@ -285,3 +285,26 @@ func TestMigrateConfig_Migrate_v29(t *testing.T) {
 
 	require.YAMLEq(t, string(wantBody), string(newBody))
 }
+
+func TestMigrator_TolerateSchema35(t *testing.T) {
+	t.Parallel()
+
+	body := []byte("schema_version: 35\ndns:\n  port: 53\n  hostsfile_enabled: true\n")
+	migrator := configmigrate.New(&configmigrate.Config{
+		Logger: testLogger,
+	})
+
+	ctx := testutil.ContextWithTimeout(t, testTimeout)
+	newBody, upgraded, err := migrator.Migrate(ctx, body, configmigrate.LastSchemaVersion)
+	require.NoError(t, err)
+	require.True(t, upgraded)
+	require.YAMLEq(
+		t,
+		"schema_version: 34\ndns:\n  port: 53\n  hostsfile_enabled: true\n",
+		string(newBody),
+	)
+
+	// Unsupported future versions above MaxToleratedSchemaVersion must still fail.
+	_, _, err = migrator.Migrate(ctx, []byte("schema_version: 36\n"), configmigrate.LastSchemaVersion)
+	require.Error(t, err)
+}

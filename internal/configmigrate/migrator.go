@@ -62,6 +62,26 @@ func (m *Migrator) Migrate(
 	current := uint(currentInt)
 	m.logger.DebugContext(ctx, "got", "schema_version", current)
 
+	if target == LastSchemaVersion && current > target && current <= MaxToleratedSchemaVersion {
+		m.logger.InfoContext(
+			ctx,
+			"normalizing compatible higher schema version",
+			"from", current,
+			"to", target,
+		)
+		diskConf["schema_version"] = target
+
+		buf := bytes.NewBuffer(newBody)
+		enc := yaml.NewEncoder(buf)
+		enc.SetIndent(2)
+
+		if err = enc.Encode(diskConf); err != nil {
+			return body, false, fmt.Errorf("generating normalized config: %w", err)
+		}
+
+		return buf.Bytes(), true, nil
+	}
+
 	if err = validateVersion(current, target); err != nil {
 		// Don't wrap the error, since it's informative enough as is.
 		return body, false, err

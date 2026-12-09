@@ -449,15 +449,34 @@ func (l *queryLog) parseSearchParams(
 		}
 	}
 
-	var limit64 int64
-	if limit64, err = strconv.ParseInt(q.Get("limit"), 10, 64); err == nil {
-		p.limit = int(limit64)
+	limit := p.limit
+	if rawLimit := q.Get("limit"); rawLimit != "" {
+		if limit64, parseErr := strconv.ParseInt(rawLimit, 10, 64); parseErr == nil &&
+			limit64 >= 0 && limit64 <= math.MaxInt32 {
+			limit = int(limit64)
+		}
 	}
 
-	var offset64 int64
-	if offset64, err = strconv.ParseInt(q.Get("offset"), 10, 64); err == nil {
-		p.offset = int(offset64)
+	offset := p.offset
+	offsetValid := false
+	if rawOffset := q.Get("offset"); rawOffset != "" {
+		if offset64, parseErr := strconv.ParseInt(rawOffset, 10, 64); parseErr == nil &&
+			offset64 >= 0 && offset64 <= math.MaxInt32 {
+			offset = int(offset64)
+			offsetValid = true
+		}
+	}
 
+	if offset > math.MaxInt32-limit {
+		l.logger.ErrorContext(ctx, "limit and offset sum overflows integer")
+		offset = p.offset
+		limit = p.limit
+		offsetValid = false
+	}
+
+	p.limit = limit
+	p.offset = offset
+	if offsetValid {
 		// If we don't use "olderThan" and use offset/limit instead, we should change the default behavior
 		// and scan all log records until we found enough log entries
 		p.maxFileScanEntries = 0

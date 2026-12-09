@@ -392,6 +392,8 @@ type Proxy struct {
 //
 // TODO(e.burkov):  Add context.
 func New(c *Config) (p *Proxy, err error) {
+	defer func() { err = errors.WithDeferred(err, errors.FromRecovered(recover())) }()
+
 	p = &Proxy{
 		quicListenAddr:            c.QUICListenAddr,
 		tlsListenAddr:             c.TLSListenAddr,
@@ -896,6 +898,13 @@ const defaultUDPBufSize = 2048
 // upstream servers.  If err is nil, dctx.Res is guaranteed to be non-nil.  dctx
 // must not be nil and must be filled with the client's request.
 func (p *Proxy) Resolve(ctx context.Context, dctx *DNSContext) (err error) {
+	defer func() {
+		if recErr := errors.FromRecovered(recover()); recErr != nil {
+			p.logger.ErrorContext(ctx, "recovered panic in resolve", slogutil.KeyError, recErr)
+			err = errors.WithDeferred(err, recErr)
+		}
+	}()
+
 	if p.enableEDNSClientSubnet {
 		dctx.processECS(p.ednsAddr, p.logger)
 	}

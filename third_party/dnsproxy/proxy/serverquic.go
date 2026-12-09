@@ -162,6 +162,7 @@ func (p *Proxy) quicPacketLoop(
 			break
 		}
 		go func() {
+			defer slogutil.RecoverAndLog(ctx, p.logger)
 			defer reqSema.Release()
 
 			p.handleQUICConnection(ctx, conn, reqSema)

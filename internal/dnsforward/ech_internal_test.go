@@ -75,6 +75,29 @@ func TestStripECH(t *testing.T) {
 		assert.True(t, stripECH(resp))
 		assert.Empty(t, resp.Extra[0].(*dns.HTTPS).Value)
 	})
+
+	t.Run("removes_ech_from_svcb", func(t *testing.T) {
+		t.Parallel()
+
+		rr := &dns.SVCB{
+			Hdr: dns.RR_Header{
+				Name:   "_443._https.example.org.",
+				Rrtype: dns.TypeSVCB,
+				Class:  dns.ClassINET,
+			},
+			Priority: 1,
+			Target:   ".",
+			Value:    []dns.SVCBKeyValue{alpn, ech, hint},
+		}
+		resp := &dns.Msg{
+			Answer: []dns.RR{rr},
+		}
+
+		assert.True(t, stripECH(resp))
+		require.Len(t, rr.Value, 2)
+		assert.Equal(t, dns.SVCB_ALPN, rr.Value[0].Key())
+		assert.Equal(t, dns.SVCB_IPV4HINT, rr.Value[1].Key())
+	})
 }
 
 // requireKeys asserts that h has exactly the given service parameter keys.

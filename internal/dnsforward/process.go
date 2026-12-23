@@ -52,6 +52,11 @@ type dnsContext struct {
 
 	// responseAD shows if the response had the AD bit set.
 	responseAD bool
+
+	// bypassedApp shows if this request matched an allowlisted Android app UID
+	// and must skip filtering/ECH-stripping with TTL=0 to avoid polluting netd's
+	// shared per-network cache.
+	bypassedApp bool
 }
 
 // resultCode is the result of a request processing function.
@@ -389,6 +394,15 @@ func (s *Server) processFilteringAfterResponse(
 	l.DebugContext(ctx, "started processing filtering after response")
 	defer l.DebugContext(ctx, "finished processing filtering after response")
 
+	if dctx.bypassedApp {
+		if pctx := dctx.proxyCtx; pctx != nil && pctx.Res != nil {
+			pctx.Res = pctx.Res.Copy()
+			zeroResponseTTLs(pctx.Res)
+		}
+
+		return resultCodeSuccess
+	}
+
 	if pctx := dctx.proxyCtx; pctx != nil && pctx.Res != nil && s.conf.StripECH {
 		if stripECH(pctx.Res) {
 			l.DebugContext(ctx, "stripped the ech parameter from the response")
@@ -417,7 +431,15 @@ func (s *Server) processFilteringAfterResponse(
 
 		return resultCodeSuccess
 	default:
-		return s.filterAfterResponse(ctx, l, dctx)
+		rc = s.filterAfterResponse(ctx, l, dctx)
+		if dctx.bypassedApp {
+			if pctx := dctx.proxyCtx; pctx != nil && pctx.Res != nil {
+				pctx.Res = pctx.Res.Copy()
+				zeroResponseTTLs(pctx.Res)
+			}
+		}
+
+		return rc
 	}
 }
 

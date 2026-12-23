@@ -52,6 +52,7 @@ jobs:
         run: |
           go test -race -count=1 ./internal/snifilter/... ./internal/querylog/... ./internal/filtering/...
           go test -tags='android_slim' -count=1 ./internal/snifilter/... ./internal/querylog/...
+          go test -race -count=1 ./internal/dnsforward/appbypass.go ./internal/dnsforward/appbypass_linux.go ./internal/dnsforward/appbypass_internal_test.go
 
       - name: Build host amd64 slim binary & verify AdGuardHome.yaml compatibility
         run: |

@@ -51,9 +51,21 @@ func (s *Server) filterDNSRequest(
 		req.Question[0].Name = dns.Fqdn(res.CanonName)
 		checkReason = false
 	} else if res.IsFiltered {
-		l.DebugContext(ctx, "host is filtered", "reason", res.Reason)
-		pctx.Res = s.genDNSFilterMessage(ctx, l, pctx, res)
-		checkReason = false
+		if s.appBypass != nil && s.appBypass.IsBypassed(pctx) {
+			l.DebugContext(ctx, "bypassed filtered host for allowlisted app", "host", host)
+			dctx.bypassedApp = true
+			res = &filtering.Result{
+				Reason: filtering.NotFilteredNotFound,
+			}
+			checkReason = false
+		} else {
+			l.DebugContext(ctx, "host is filtered", "reason", res.Reason)
+			pctx.Res = s.genDNSFilterMessage(ctx, l, pctx, res)
+			if s.appBypass != nil && s.appBypass.HasUIDs() && pctx.Res != nil {
+				zeroResponseTTLs(pctx.Res)
+			}
+			checkReason = false
+		}
 	}
 
 	if !checkReason {
@@ -152,9 +164,17 @@ func (s *Server) filterDNSResponse(
 		if err != nil {
 			return fmt.Errorf("filtering answer at index %d: %w", i, err)
 		} else if res != nil && res.IsFiltered {
+			if s.appBypass != nil && s.appBypass.IsBypassed(pctx) {
+				l.DebugContext(ctx, "bypassed filtered response for allowlisted app", "name", pctx.Req.Question[0].Name)
+				dctx.bypassedApp = true
+				break
+			}
 			dctx.result = res
 			dctx.origResp = pctx.Res
 			pctx.Res = s.genDNSFilterMessage(ctx, l, pctx, res)
+			if s.appBypass != nil && s.appBypass.HasUIDs() && pctx.Res != nil {
+				zeroResponseTTLs(pctx.Res)
+			}
 
 			l.DebugContext(ctx, "matched by response", "name", pctx.Req.Question[0].Name)
 

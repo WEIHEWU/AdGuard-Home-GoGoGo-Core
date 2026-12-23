@@ -140,6 +140,10 @@ type Server struct {
 	// initialization.  See [newIpsetHandler].
 	ipset *ipsetHandler
 
+	// appBypass resolves Android per-app allowlist UIDs on demand when a query
+	// matches a block rule, with zero overhead when no app allowlist is active.
+	appBypass *appBypass
+
 	// dns64Pref is the NAT64 prefix used for DNS64 response mapping.  The major
 	// part of DNS64 happens inside the [proxy] package, but there still are
 	// some places where response mapping is needed (e.g. DHCP).
@@ -214,6 +218,7 @@ func NewServer(p DNSCreateParams) (s *Server, err error) {
 			ServePlainDNS: true,
 		},
 		tlsManager: p.TLSManager,
+		appBypass:  newAppBypass(),
 	}
 
 	s.sysResolvers, err = sysresolv.NewSystemResolvers(nil, defaultPlainDNSPort)
